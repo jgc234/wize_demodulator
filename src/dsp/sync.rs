@@ -317,13 +317,13 @@ impl Sync {
 
         let mut sample_distance = 0_u64;
         let mut total_samples = 0_u64;
-        for (symbol_index, expected_bit) in self.preamble_bits.iter().enumerate() {
+        for (symbol_index, expected_bit) in self.preamble_bits.iter().copied().enumerate() {
             let Some((symbol_start, symbol_end)) =
                 self.symbol_range(start_sample, symbol_index as u64)
             else {
                 return Availability::NeedMoreSamples;
             };
-            let Some((sample_errors, symbol_samples)) = self.samples.sample_error_counts(symbol_start, symbol_end, 0.0, *expected_bit)
+            let Some((sample_errors, symbol_samples)) = self.samples.sample_error_counts(symbol_start, symbol_end, 0.0, expected_bit)
             else {
                 return Availability::NeedMoreSamples;
             };
@@ -336,7 +336,7 @@ impl Sync {
             let Some(bit) = self.samples.majority_bit(symbol_start, symbol_end, 0.0) else {
                 return Availability::NeedMoreSamples;
             };
-            if bit != *expected_bit {
+            if bit != expected_bit {
                 return Availability::Ready(None);
             }
 
@@ -479,7 +479,7 @@ impl Sync {
                     Availability::Ready(Some(candidate)) => {
                         let window_end = self.candidate_window_end(candidate.start_sample);
                         let next_start = candidate.start_sample + 1;
-                        self.state = SyncState::CollectingCandidates {next_start, window_end, candidates: vec![candidate]};
+                        self.state = SyncState::CollectingCandidates { next_start, window_end, candidates: vec![candidate] };
                     }
                     Availability::Ready(None) => {
                         let next_start = next_start + 1;
@@ -513,7 +513,7 @@ impl Sync {
                         Availability::Ready(None) => {}
                     }
 
-                    self.state = SyncState::CollectingCandidates {next_start: next_start + 1, window_end, candidates};
+                    self.state = SyncState::CollectingCandidates { next_start: next_start + 1, window_end, candidates };
                 }
                 SyncState::ConfirmingCandidate{candidate, resume_at} => match self.confirm_sync(candidate) {
                     Availability::NeedMoreSamples => {
@@ -533,7 +533,7 @@ impl Sync {
                         self.signal_power_next_sample = candidate.start_sample;
                         self.accumulate_signal_power_until(next_sample);
                         self.samples.discard_before(next_sample);
-                        self.state = SyncState::ReadingLength{candidate, next_symbol};
+                        self.state = SyncState::ReadingLength { candidate, next_symbol };
                     }
                 },
                 SyncState::ReadingLength{candidate, next_symbol} => {
@@ -552,9 +552,9 @@ impl Sync {
 
                     if remaining == 0 {
                         log::warn!("[{}] ignoring empty frame: length field leaves no bytes for CRC", self.channel);
-                        self.state = SyncState::Searching {next_start: next_sample};
+                        self.state = SyncState::Searching { next_start: next_sample };
                     } else {
-                        self.state = SyncState::ReadingFrame {candidate, next_symbol, remaining, bytes: vec![length]};
+                        self.state = SyncState::ReadingFrame { candidate, next_symbol, remaining, bytes: vec![length] };
                     }
                 }
                 SyncState::ReadingFrame {candidate, next_symbol, remaining, mut bytes} => {
