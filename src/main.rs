@@ -189,7 +189,7 @@ fn main() -> Result<()> {
 
     let (result_tx, result_rx) = mpsc::channel::<DecodedFrame>();
 
-    for wize_channel in [0,2,3,4,5] {
+    for wize_channel in [0,1,2,3,4,5] {
 
         let (tx, rx) = mpsc::sync_channel::<SampleBlock>(4);
         let local_result_tx = result_tx.clone();
