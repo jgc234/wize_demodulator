@@ -601,6 +601,7 @@ impl Sync {
                             crc_valid,
                             sample_error_rate: candidate.sample_error_rate,
                             dc_offset: candidate.dc_offset,
+                            timing_skew: candidate.total_slope,
                             noise_power,
                             signal_power,
                             snr_db,
