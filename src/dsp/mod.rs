@@ -35,6 +35,7 @@ pub struct DecodedFrame {
     pub bytes: Vec<u8>,
     pub crc_valid: bool,
     pub sample_error_rate: f32,
+    pub dc_offset: f32,
     pub noise_power: Option<f64>,
     pub signal_power: f64,
     pub snr_db: Option<f64>,

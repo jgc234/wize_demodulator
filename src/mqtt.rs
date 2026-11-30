@@ -91,6 +91,7 @@ fn frame_message(
         "snr": frame.snr_db,
         "crc_valid": frame.crc_valid,
         "hamming_ratio": frame.sample_error_rate,
+        "bias": frame.dc_offset,
         "power_db": power_db,
         "noise_db": noise_db,
     })
@@ -108,6 +109,7 @@ mod tests {
             bytes: vec![0x21, 0x06, 0xa4],
             crc_valid: false,
             sample_error_rate: 0.25,
+            dc_offset: 0.125,
             noise_power: Some(0.01),
             signal_power: 100.0,
             snr_db: Some(40.0),
@@ -124,6 +126,7 @@ mod tests {
                 "snr": 40.0,
                 "crc_valid": false,
                 "hamming_ratio": 0.25,
+                "bias": 0.125,
                 "power_db": 20.0,
                 "noise_db": -20.0,
             })

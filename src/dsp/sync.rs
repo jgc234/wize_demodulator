@@ -600,6 +600,7 @@ impl Sync {
                             bytes,
                             crc_valid,
                             sample_error_rate: candidate.sample_error_rate,
+                            dc_offset: candidate.dc_offset,
                             noise_power,
                             signal_power,
                             snr_db,
