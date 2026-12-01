@@ -38,6 +38,10 @@ pub struct Args {
     #[arg(long, default_value_t = String::from("wize"))]
     pub mqtt_topic: String,
 
+    /// Save detected channel transmissions as CF32 files
+    #[arg(long)]
+    pub capture_iq: bool,
+
     #[arg(short, long)]
     pub passive: bool,
 
@@ -48,5 +52,30 @@ pub struct Args {
     // Optional GPS serial baud rate (default: 9600)
     #[arg(long, default_value_t = 9600)]
     pub gps_baud: u32,
+}
 
+#[cfg(test)]
+mod tests {
+    use super::Args;
+    use clap::Parser;
+
+    #[test]
+    fn iq_capture_is_disabled_by_default() {
+        let args = Args::try_parse_from(["wize_demodulator", "--input-file", "input.cu8"]).unwrap();
+
+        assert!(!args.capture_iq);
+    }
+
+    #[test]
+    fn iq_capture_can_be_enabled_from_command_line() {
+        let args = Args::try_parse_from([
+            "wize_demodulator",
+            "--input-file",
+            "input.cu8",
+            "--capture-iq",
+        ])
+        .unwrap();
+
+        assert!(args.capture_iq);
+    }
 }

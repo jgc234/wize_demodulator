@@ -146,6 +146,10 @@ fn main() -> Result<()> {
     let preamble = 0x5555;
     let sync_word = 0xF672;
     let block_size =  (1024 * stage1_decimation_factor * stage2_decimation_factor) as usize;
+
+    if args.capture_iq {
+        log::info!("Per-channel IQ capture enabled; files will be saved to captures/");
+    }
     
     log::info!("wize_demodulator Info:");
     log::info!("  stage1 SDR Sample Rate: {} Hz", stage1_sample_rate);
@@ -181,18 +185,22 @@ fn main() -> Result<()> {
 
 
     struct Worker {
+        channel: u32,
         tx: mpsc::SyncSender<SampleBlock>,
-        handle: thread::JoinHandle<()>,
+        handle: thread::JoinHandle<std::io::Result<()>>,
     }
 
     let mut workers = Vec::new();
 
     let (result_tx, result_rx) = mpsc::channel::<DecodedFrame>();
+    let capture_start_time = chrono::Utc::now();
 
     for wize_channel in [0,2,3,4,5] {
 
         let (tx, rx) = mpsc::sync_channel::<SampleBlock>(4);
         let local_result_tx = result_tx.clone();
+        let local_capture_start_time = capture_start_time.clone();
+        let capture_enabled = args.capture_iq;
         
         let handle = thread::spawn(move || {
 
@@ -206,14 +214,24 @@ fn main() -> Result<()> {
                 stage2_ntaps,
                 preamble,
                 sync_word,
+                local_capture_start_time,
+                capture_enabled,
             );
 
             wize_demod.print_info();
-            wize_demod.run(rx, local_result_tx);
+            let result = wize_demod.run(rx, local_result_tx);
+            if let Err(error) = &result {
+                log::error!("Worker for channel {} failed: {}", wize_channel, error);
+            }
             log::info!("Worker for channel {} exiting", wize_channel);
+            result
         });
 
-        workers.push(Worker { tx, handle });
+        workers.push(Worker {
+            channel: wize_channel,
+            tx,
+            handle,
+        });
         
     }
     
@@ -254,7 +272,13 @@ fn main() -> Result<()> {
         let block = Arc::new(stage2_samples);
 
         for worker in &workers {
-            worker.tx.send(block.clone()).unwrap();
+            worker.tx.send(block.clone()).map_err(|error| {
+                anyhow!(
+                    "worker for channel {} stopped before receiving samples: {}",
+                    worker.channel,
+                    error
+                )
+            })?;
         }
 
         // drop our reference
@@ -274,7 +298,10 @@ fn main() -> Result<()> {
 
     for worker in workers.drain(..) {
         drop(worker.tx);          // Receiver will see EOF
-        worker.handle.join().unwrap();
+        worker
+            .handle
+            .join()
+            .map_err(|_| anyhow!("worker for channel {} panicked", worker.channel))??;
     }
 
     Ok(())

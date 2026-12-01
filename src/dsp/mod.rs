@@ -3,6 +3,7 @@ pub mod fsk_demod;
 pub mod xfirdec;
 pub mod sync;
 pub mod wize_demod;
+pub mod iq_capture;
 pub use wize_demod::WizeDemodulator;
 
 use std::sync::Arc;
