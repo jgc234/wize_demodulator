@@ -14,7 +14,7 @@ const LENGTH_FIELD_BITS: u64 = 8;
 const MAX_LENGTH_BYTES: u64 = u8::MAX as u64;
 const POWER_WINDOW_MILLISECONDS: u64 = 1;
 const NOISE_TIME_CONSTANT_SECONDS: f64 = 1.0;
-const SIGNAL_TO_NOISE_RATIO: f64 = 6.0;
+const SIGNAL_TO_NOISE_RATIO: f64 = 10.0;
 const RELEASE_RATIO: f64 = 2.0;
 const MINIMUM_POWER: f64 = 1.0e-9;
 
@@ -370,6 +370,19 @@ mod tests {
             detected_again |= detector.update(Complex32::new(0.5, 0.0));
         }
         assert!(detected_again);
+    }
+
+    #[test]
+    fn ignores_power_rises_below_the_trigger_ratio() {
+        let mut detector = PeakDetector::new(48_000);
+
+        for _ in 0..48 {
+            assert!(!detector.update(Complex32::new(0.1, 0.0)));
+        }
+
+        for _ in 0..480 {
+            assert!(!detector.update(Complex32::new(0.2828427, 0.0)));
+        }
     }
 
     #[test]
