@@ -130,7 +130,7 @@ fn main() -> Result<()> {
 
     let stage1_offset = 37_500;
     let stage1_cutoff_freq = 38_000;
-    let stage1_decimation_factor = 8;
+    let stage1_decimation_factor = 10;
     let stage1_ntaps = 185;
     let stage1_sample_rate = sdr_sample_rate;
 
