@@ -21,6 +21,29 @@ const MINIMUM_POWER: f64 = 1.0e-9;
 struct ActiveCapture {
     timestamp: DateTime<Utc>,
     samples: Vec<Complex32>,
+    noise_power: f64,
+    signal_power_sum: f64,
+    signal_sample_count: u64,
+    measuring_signal: bool,
+}
+
+impl ActiveCapture {
+    fn add_sample(&mut self, sample: Complex32, signal_active: bool) {
+        self.samples.push(sample);
+        if self.measuring_signal {
+            if signal_active {
+                self.signal_power_sum += f64::from(sample.norm_sqr());
+                self.signal_sample_count += 1;
+            } else {
+                self.measuring_signal = false;
+            }
+        }
+    }
+
+    fn rounded_snr_db(&self) -> i32 {
+        let signal_power = self.signal_power_sum / self.signal_sample_count as f64;
+        (10.0 * (signal_power / self.noise_power.max(MINIMUM_POWER)).log10()).round() as i32
+    }
 }
 
 struct PeakDetector {
@@ -191,9 +214,11 @@ impl IqCapture {
     pub fn process(&mut self, samples: &[Complex32]) -> io::Result<()> {
         for sample in samples.iter().copied() {
             let trigger = self.detector.update(sample);
+            let signal_active = self.detector.signal_active;
+            let sample_power = f64::from(sample.norm_sqr());
 
             for capture in &mut self.active_captures {
-                capture.samples.push(sample);
+                capture.add_sample(sample, signal_active);
             }
 
             if trigger {
@@ -209,6 +234,10 @@ impl IqCapture {
                 self.active_captures.push(ActiveCapture {
                     timestamp,
                     samples: captured_samples,
+                    noise_power: self.detector.noise_floor.unwrap_or(MINIMUM_POWER),
+                    signal_power_sum: sample_power,
+                    signal_sample_count: 1,
+                    measuring_signal: true,
                 });
             }
 
@@ -254,6 +283,7 @@ impl IqCapture {
         fs::create_dir_all(&self.output_directory)?;
 
         let timestamp = capture.timestamp.format("%Y-%m-%dT%H-%M-%S%.3fZ");
+        let snr_db = capture.rounded_snr_db();
         let mut sequence = 0_u64;
         loop {
             let suffix = if sequence == 0 {
@@ -262,8 +292,8 @@ impl IqCapture {
                 format!("_{sequence}")
             };
             let path = self.output_directory.join(format!(
-                "{timestamp}_ch{}_{}sps{suffix}.cf32",
-                self.channel, self.sample_rate
+                "{timestamp}_ch{}_{}sps_snr{snr_db}dB{suffix}.cf32",
+                self.channel, self.sample_rate,
             ));
 
             let file = match OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -394,7 +424,7 @@ mod tests {
         assert_eq!(files.len(), 1);
         let path = files.pop().unwrap();
         let filename = path.file_name().unwrap().to_string_lossy();
-        assert!(filename.contains("_ch2_48000sps.cf32"));
+        assert!(filename.contains("_ch2_48000sps_snr14dB.cf32"));
         assert_eq!(fs::metadata(path).unwrap().len(), 42_560 * 8);
 
         fs::remove_dir_all(directory).unwrap();
