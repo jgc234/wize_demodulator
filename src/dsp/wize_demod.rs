@@ -2,9 +2,7 @@
 use std::io;
 
 use num_complex::Complex32;
-use crate::dsp::{
-    DecodedFrame, DemodSample, RealBlock, SampleBlock, fsk_demod, iq_capture, sync, xfirdec,
-};
+use crate::dsp::{DecodedFrame, DemodSample, RealBlock, SampleBlock, fsk_demod, sync, xfirdec};
 
 pub struct WizeDemodulator {
     channel: u32,
@@ -15,7 +13,6 @@ pub struct WizeDemodulator {
     fir: xfirdec::FreqTranslatingDirDecimator,
     demod: fsk_demod::FskDemod,
     sync: sync::Sync,
-    iq_capture: Option<iq_capture::IqCapture>,
     demod_output: Vec<DemodSample>,
     fir_output: Vec<Complex32>,
 }
@@ -31,8 +28,6 @@ impl WizeDemodulator {
         ntaps: usize,
         preamble: u16,
         sync_word: u16,
-        capture_start_time: chrono::DateTime<chrono::Utc>,
-        capture_enabled: bool,
     ) -> Self {
 
         assert!(decimation_factor > 0, "Decimation factor must be greater than zero");
@@ -58,15 +53,6 @@ impl WizeDemodulator {
             preamble,
             sync_word,
         );
-        let iq_capture = capture_enabled.then(|| {
-            iq_capture::IqCapture::with_start_time(
-                channel,
-                output_sample_rate,
-                symbol_rate,
-                capture_start_time,
-            )
-        });
- 
         Self {
             channel,
             channel_freq,
@@ -76,7 +62,6 @@ impl WizeDemodulator {
             fir,
             demod,
             sync,
-            iq_capture,
             demod_output: Vec::new(),
             fir_output: Vec::new(),
         }
@@ -91,18 +76,15 @@ impl WizeDemodulator {
         log::info!("[{}]   Post-decimation Sample Rate: {} Hz", self.channel, self.output_sample_rate);
     }
 
-    pub fn process_block(&mut self, input: &[Complex32]) -> io::Result<Vec<DecodedFrame>> {
+    pub fn process_block(&mut self, input: &[Complex32]) -> Vec<DecodedFrame> {
 
         // freuqency translate, FIR and decimation in one step.
         self.fir.process(input, &mut self.fir_output);
-        if let Some(iq_capture) = &mut self.iq_capture {
-            iq_capture.process(&self.fir_output)?;
-        }
 
         // demodulate..
         self.demod.process(&self.fir_output, &mut self.demod_output);
 
-        Ok(self.sync.update(&self.demod_output))
+        self.sync.update(&self.demod_output)
 
     }
 
@@ -112,7 +94,7 @@ impl WizeDemodulator {
         result_tx: std::sync::mpsc::Sender<DecodedFrame>,
     ) -> io::Result<()> {
         while let Ok(block) = rx.recv() {
-            for frame in self.process_block(&block)? {
+            for frame in self.process_block(&block) {
                 let frame_hex = frame
                     .bytes
                     .iter()
@@ -123,9 +105,6 @@ impl WizeDemodulator {
                     io::Error::new(io::ErrorKind::BrokenPipe, error.to_string())
                 })?;
             }
-        }
-        if let Some(iq_capture) = &mut self.iq_capture {
-            iq_capture.finish()?;
         }
         log::info!("[{}] Worker exiting", self.channel);
         Ok(())

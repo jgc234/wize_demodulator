@@ -12,10 +12,11 @@ const PREAMBLE_BITS: u64 = 16;
 const SYNC_BITS: u64 = 16;
 const LENGTH_FIELD_BITS: u64 = 8;
 const MAX_LENGTH_BYTES: u64 = u8::MAX as u64;
+const CAPTURE_FRAME_COUNT: u64 = 2;
 const POWER_WINDOW_MILLISECONDS: u64 = 1;
 const NOISE_TIME_CONSTANT_SECONDS: f64 = 1.0;
-const SIGNAL_TO_NOISE_RATIO: f64 = 15.0;
-const RELEASE_RATIO: f64 = 2.0;
+const SIGNAL_TO_NOISE_RATIO: f64 = 1.5;
+const RELEASE_RATIO: f64 = 1.2;
 const MINIMUM_POWER: f64 = 1.0e-9;
 
 struct ActiveCapture {
@@ -132,7 +133,6 @@ impl PeakDetector {
 }
 
 pub struct IqCapture {
-    channel: u32,
     sample_rate: u32,
     start_time: DateTime<Utc>,
     samples_seen: u64,
@@ -145,14 +145,8 @@ pub struct IqCapture {
 }
 
 impl IqCapture {
-    pub fn with_start_time(
-        channel: u32,
-        sample_rate: u32,
-        symbol_rate: u32,
-        start_time: DateTime<Utc>,
-    ) -> Self {
+    pub fn with_start_time(sample_rate: u32, symbol_rate: u32, start_time: DateTime<Utc>) -> Self {
         Self::with_output_directory(
-            channel,
             sample_rate,
             symbol_rate,
             start_time,
@@ -161,7 +155,6 @@ impl IqCapture {
     }
 
     fn with_output_directory(
-        channel: u32,
         sample_rate: u32,
         symbol_rate: u32,
         start_time: DateTime<Utc>,
@@ -190,15 +183,18 @@ impl IqCapture {
             .checked_mul(POST_ROLL_MILLISECONDS)
             .expect("post-roll sample count overflow")
             .div_ceil(1_000);
+        let frame_capture_samples = frame_samples
+            .checked_mul(CAPTURE_FRAME_COUNT)
+            .and_then(|samples| samples.checked_add(post_roll_samples))
+            .expect("capture sample count overflow");
         let capture_samples = pre_roll_samples
             .checked_add(
-                usize::try_from(frame_samples + post_roll_samples)
+                usize::try_from(frame_capture_samples)
                     .expect("capture sample count must fit in memory"),
             )
             .expect("capture sample count overflow");
 
         Self {
-            channel,
             sample_rate,
             start_time,
             samples_seen: 0,
@@ -227,8 +223,7 @@ impl IqCapture {
                 captured_samples.push(sample);
                 let timestamp = self.timestamp_for_sample(self.samples_seen);
                 log::info!(
-                    "[{}] signal power threshold crossed; starting IQ capture at {}",
-                    self.channel,
+                    "Wideband signal power threshold crossed; starting IQ capture at {}",
                     timestamp.to_rfc3339()
                 );
                 self.active_captures.push(ActiveCapture {
@@ -292,8 +287,8 @@ impl IqCapture {
                 format!("_{sequence}")
             };
             let path = self.output_directory.join(format!(
-                "{timestamp}_ch{}_{}sps_snr{snr_db}dB{suffix}.cf32",
-                self.channel, self.sample_rate,
+                "{timestamp}_wideband_{}sps_snr{snr_db}dB{suffix}.cf32",
+                self.sample_rate,
             ));
 
             let file = match OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -320,8 +315,7 @@ impl IqCapture {
             }
 
             log::info!(
-                "[{}] saved {} complex samples to {}",
-                self.channel,
+                "Saved {} wideband complex samples to {}",
                 capture.samples.len(),
                 path.display()
             );
@@ -340,7 +334,7 @@ fn write_cf32(writer: &mut impl Write, samples: &[Complex32]) -> io::Result<()> 
 
 #[cfg(test)]
 mod tests {
-    use super::{IqCapture, PeakDetector, write_cf32};
+    use super::{write_cf32, IqCapture, PeakDetector, CAPTURE_FRAME_COUNT};
     use chrono::Utc;
     use num_complex::Complex32;
     use std::fs;
@@ -357,7 +351,7 @@ mod tests {
 
         let mut detected = false;
         for _ in 0..48 {
-            detected |= detector.update(Complex32::new(0.5, 0.0));
+            detected |= detector.update(Complex32::new(0.13, 0.0));
         }
         assert!(detected);
 
@@ -367,7 +361,7 @@ mod tests {
 
         let mut detected_again = false;
         for _ in 0..48 {
-            detected_again |= detector.update(Complex32::new(0.5, 0.0));
+            detected_again |= detector.update(Complex32::new(0.13, 0.0));
         }
         assert!(detected_again);
     }
@@ -381,16 +375,20 @@ mod tests {
         }
 
         for _ in 0..480 {
-            assert!(!detector.update(Complex32::new(0.2828427, 0.0)));
+            assert!(!detector.update(Complex32::new(0.11, 0.0)));
         }
     }
 
     #[test]
     fn capture_duration_covers_maximum_frame_and_roll_margins() {
-        let capture = IqCapture::with_start_time(2, 48_000, 2_400, Utc::now());
+        let capture = IqCapture::with_start_time(48_000, 2_400, Utc::now());
 
         assert_eq!(capture.pre_roll_samples, 480);
-        assert_eq!(capture.capture_samples, 42_560);
+        assert_eq!(capture.capture_samples, 84_160);
+        assert_eq!(
+            capture.capture_samples,
+            capture.pre_roll_samples + CAPTURE_FRAME_COUNT as usize * (2_080 * 20) + 480
+        );
     }
 
     #[test]
@@ -411,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn saves_channel_capture_as_timestamped_cf32() {
+    fn saves_wideband_capture_as_timestamped_cf32() {
         let unique_id = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -421,13 +419,14 @@ mod tests {
             std::process::id()
         ));
         let mut capture =
-            IqCapture::with_output_directory(2, 48_000, 2_400, Utc::now(), directory.clone());
+            IqCapture::with_output_directory(48_000, 2_400, Utc::now(), directory.clone());
 
         capture
             .process(&vec![Complex32::new(0.1, 0.0); 480])
             .unwrap();
+        let capture_samples = capture.capture_samples;
         capture
-            .process(&vec![Complex32::new(0.5, 0.0); 42_560])
+            .process(&vec![Complex32::new(0.5, 0.0); capture_samples])
             .unwrap();
 
         let mut files = fs::read_dir(&directory)
@@ -437,8 +436,11 @@ mod tests {
         assert_eq!(files.len(), 1);
         let path = files.pop().unwrap();
         let filename = path.file_name().unwrap().to_string_lossy();
-        assert!(filename.contains("_ch2_48000sps_snr14dB.cf32"));
-        assert_eq!(fs::metadata(path).unwrap().len(), 42_560 * 8);
+        assert!(filename.contains("_wideband_48000sps_snr14dB.cf32"));
+        assert_eq!(
+            fs::metadata(path).unwrap().len(),
+            u64::try_from(capture_samples).unwrap() * 8
+        );
 
         fs::remove_dir_all(directory).unwrap();
     }

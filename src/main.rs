@@ -13,7 +13,7 @@ use num_complex::Complex32;
 use std::fs::File;
 use std::io::Read;
 use args::Args;
-use dsp::{DecodedFrame, WizeDemodulator};
+use dsp::{DecodedFrame, WizeDemodulator, iq_capture};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
@@ -148,7 +148,7 @@ fn main() -> Result<()> {
     let block_size =  (1024 * stage1_decimation_factor * stage2_decimation_factor) as usize;
 
     if args.capture_iq {
-        log::info!("Per-channel IQ capture enabled; files will be saved to captures/");
+        log::info!("Wideband IQ capture enabled; files will be saved to captures/");
     }
     
     log::info!("wize_demodulator Info:");
@@ -193,14 +193,18 @@ fn main() -> Result<()> {
     let mut workers = Vec::new();
 
     let (result_tx, result_rx) = mpsc::channel::<DecodedFrame>();
-    let capture_start_time = chrono::Utc::now();
+    let mut iq_capture = args.capture_iq.then(|| {
+        iq_capture::IqCapture::with_start_time(
+            stage2_sample_rate,
+            stage2_symbol_rate,
+            chrono::Utc::now(),
+        )
+    });
 
     for wize_channel in [0,2,3,4,5] {
 
         let (tx, rx) = mpsc::sync_channel::<SampleBlock>(4);
         let local_result_tx = result_tx.clone();
-        let local_capture_start_time = capture_start_time.clone();
-        let capture_enabled = args.capture_iq;
         
         let handle = thread::spawn(move || {
 
@@ -214,8 +218,6 @@ fn main() -> Result<()> {
                 stage2_ntaps,
                 preamble,
                 sync_word,
-                local_capture_start_time,
-                capture_enabled,
             );
 
             wize_demod.print_info();
@@ -268,6 +270,9 @@ fn main() -> Result<()> {
         raw_sample_counter += samples.len() as u64;
 
         stage1_fir.process(&samples, &mut stage2_samples);
+        if let Some(iq_capture) = &mut iq_capture {
+            iq_capture.process(&stage2_samples)?;
+        }
 
         let block = Arc::new(stage2_samples);
 
@@ -294,6 +299,10 @@ fn main() -> Result<()> {
             previous_raw_sample_counter = raw_sample_counter;
             previous_check_time = previous_check_time + std::time::Duration::from_secs(10);
         }
+    }
+
+    if let Some(iq_capture) = &mut iq_capture {
+        iq_capture.finish()?;
     }
 
     for worker in workers.drain(..) {
