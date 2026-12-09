@@ -15,7 +15,7 @@ const MAX_LENGTH_BYTES: u64 = u8::MAX as u64;
 const CAPTURE_FRAME_COUNT: u64 = 2;
 const POWER_WINDOW_MILLISECONDS: u64 = 1;
 const NOISE_TIME_CONSTANT_SECONDS: f64 = 1.0;
-const SIGNAL_TO_NOISE_RATIO: f64 = 1.5;
+const SIGNAL_TO_NOISE_RATIO: f64 = 4.0;
 const RELEASE_RATIO: f64 = 1.2;
 const MINIMUM_POWER: f64 = 1.0e-9;
 
@@ -351,7 +351,7 @@ mod tests {
 
         let mut detected = false;
         for _ in 0..48 {
-            detected |= detector.update(Complex32::new(0.13, 0.0));
+            detected |= detector.update(Complex32::new(0.25, 0.0));
         }
         assert!(detected);
 
@@ -361,13 +361,13 @@ mod tests {
 
         let mut detected_again = false;
         for _ in 0..48 {
-            detected_again |= detector.update(Complex32::new(0.13, 0.0));
+            detected_again |= detector.update(Complex32::new(0.25, 0.0));
         }
         assert!(detected_again);
     }
 
     #[test]
-    fn ignores_power_rises_below_the_trigger_ratio() {
+    fn ignores_power_rises_below_the_trigger_threshold() {
         let mut detector = PeakDetector::new(48_000);
 
         for _ in 0..48 {
@@ -375,7 +375,7 @@ mod tests {
         }
 
         for _ in 0..480 {
-            assert!(!detector.update(Complex32::new(0.11, 0.0)));
+            assert!(!detector.update(Complex32::new(0.15, 0.0)));
         }
     }
 
